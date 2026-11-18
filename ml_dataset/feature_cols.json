@@ -1,0 +1,34 @@
+{
+  "fluxo": [
+    "flx_n",
+    "flx_rate",
+    "flx_rtt_mean",
+    "flx_rtt_std",
+    "flx_rtt_cv",
+    "flx_rtt_min",
+    "flx_rtt_max",
+    "flx_rtt_med",
+    "flx_rtt_p25",
+    "flx_rtt_p75",
+    "flx_rtt_p90",
+    "flx_rtt_p95",
+    "flx_rtt_iqr",
+    "flx_iat_mean",
+    "flx_iat_std"
+  ],
+  "infra": [
+    "inf_cpu_mean",
+    "inf_cpu_max",
+    "inf_inst_mean",
+    "inf_inst_max",
+    "inf_xinfra_mean",
+    "inf_xinfra_max",
+    "inf_host_cpu_mean",
+    "inf_mem_mean",
+    "inf_scaled_up",
+    "inf_xinfra_delta",
+    "inf_xinfra_z",
+    "inf_cpu_delta",
+    "inf_cpu_z"
+  ]
+}

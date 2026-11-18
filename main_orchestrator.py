@@ -1,5 +1,6 @@
 import time
 import csv
+import sys
 import docker # Certifique-se de que 'docker' SDK está instalado (pip install docker)
 
 import attack_summary_logger
@@ -38,6 +39,11 @@ def parse_args():
                              'trafego normal. Sem a flag, usa --normal-work-units (modo single).')
     parser.add_argument("--attack-start", type=int, default=None)
     parser.add_argument("--pulse-duration", type=int, default=None)
+    parser.add_argument("--perfil", type=str, default=None,
+                        help="Nome de um perfil salvo em perfis_endpoints.json "
+                             "(menu multi-endpoint + alvo do ataque + execução). "
+                             "Flags explícitas passadas junto SOBRESCREVEM o perfil. "
+                             "Crie perfis com: python configurar_simulador.py")
 
     return parser.parse_args()
 
@@ -466,6 +472,20 @@ if __name__ == "__main__":
     try:
 
         args = parse_args()
+
+        # --perfil é aplicado PRIMEIRO (base): define o menu multi-endpoint, o
+        # alvo do ataque e, se houver, os parâmetros de execução. As flags
+        # explícitas abaixo rodam depois e sobrescrevem o que o perfil setou,
+        # então dá para usar um perfil como base e ajustar um parâmetro na mão.
+        if args.perfil is not None:
+            import perfis_endpoints as pe
+            try:
+                perfil = pe.carregar_perfil(args.perfil)
+            except (KeyError, ValueError) as e:
+                print(f"[perfil] ERRO: {e}")
+                sys.exit(1)
+            print(f"[perfil] '{args.perfil}' carregado:")
+            print(pe.aplicar_no_config(perfil, config))
 
         if args.rps is not None:
             config.HTTP_ATTACK_REQUESTS_PER_SECOND_PER_ATTACKER = args.rps

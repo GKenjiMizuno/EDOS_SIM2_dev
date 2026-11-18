@@ -1,0 +1,215 @@
+================================================================================
+PROMPT PARA OUTRA SESSÃO — ESCRITA DA FUNDAMENTAÇÃO TEÓRICA DO TCC
+(cole o conteúdo abaixo da linha no contexto da outra sessão)
+================================================================================
+
+--------------------------------------------------------------------------------
+Você vai me ajudar a ESCREVER A FUNDAMENTAÇÃO TEÓRICA de um TCC (trabalho de
+conclusão de curso, em Português, área de Computação/Engenharia de Computação,
+segurança em nuvem). Depois faremos Resultados e Conclusão — mas AGORA o foco é
+SÓ a fundamentação teórica. O TOM DE ESCRITA, O TEMPLATE E O PADRÃO DE CITAÇÃO JÁ
+ESTÃO DEFINIDOS NESTA SESSÃO — NÃO imponha um estilo novo, apenas siga o que já
+combinamos. O conteúdo deve ser SEMPRE fundamentado nos artigos de referência
+listados mais abaixo (os PDFs estão na pasta "Artigos colocados/" do repositório).
+Leia os PDFs para extrair definições, fórmulas e achados; NÃO invente resultados
+nem atribua a um artigo algo que ele não diz — se faltar informação, sinalize a lacuna.
+
+================================================================================
+1. TEMA E OBJETIVO DO TRABALHO
+================================================================================
+O trabalho constrói e usa um SIMULADOR de um ataque EDoS FURTIVO (W-EDoS, uma
+variante "stealthy" de Economic Denial of Sustainability) contra o AUTOESCALONAMENTO
+de aplicações em nuvem, e investiga sua DETECÇÃO. Objetivos:
+
+  (a) Caracterizar um ataque EDoS furtivo que força o autoescalonamento a provisionar
+      mais recursos (dano ECONÔMICO: aumento de custo), SEM degradar a latência de
+      forma perceptível — ou seja, permanecendo invisível a detectores baseados em
+      tempo de resposta (RTT).
+  (b) Mostrar que detectores clássicos (estatísticos sobre o RTT) FALHAM nesse ataque
+      furtivo, e que um analisador de INFRAESTRUTURA (CPU/instâncias) vê o dano mas é
+      INESPECÍFICO (dispara também por causas benignas).
+  (c) Investigar DETECÇÃO POR APRENDIZADO DE MÁQUINA (Random Forest, XGBoost,
+      LightGBM), comparando dois conjuntos de features — só-fluxo/RTT × fluxo+infra —
+      e mostrar, via importância de atributos, que a infraestrutura é o discriminador
+      dominante do ataque furtivo.
+
+A hipótese central: o W-EDoS vive no "ponto cego" da detecção clássica (não dá sinal
+ao detector de RTT e só move a infra, que é ambígua), o que motiva o uso de ML
+multivariado combinando fluxo + infraestrutura.
+
+================================================================================
+2. O QUE FOI CONSTRUÍDO (para você entender o escopo do trabalho)
+================================================================================
+Obs.: isto é o CONTEXTO do método; na fundamentação teórica você NÃO descreve os
+resultados, mas precisa entender o sistema para fundamentar os conceitos certos.
+
+2.1 SIMULADOR (Python; containers Docker reais)
+  - Uma aplicação-alvo (servidor HTTP) roda como containers Docker; o custo de CPU
+    e a latência de cada requisição são controlados por parâmetros da URL
+    (?work=N -> um laço matemático de N iterações consumindo CPU; ?sleep=S -> atraso).
+  - Um orquestrador dirige a simulação em ticks fixos: coleta CPU por container,
+    decide AUTOESCALONAMENTO por limiar de CPU (SCALE_UP a 60%, SCALE_DOWN a 25%,
+    monitoramento a cada 5 s), sobe/desce instâncias, e injeta tráfego.
+  - TRÁFEGO NORMAL: carga de fundo contínua, com tempos entre chegadas de Poisson por
+    cliente (modela clientes independentes, conforme Sotelo Monge). É MULTIMODAL
+    (multi-endpoint): cada requisição sorteia sua carga de um menu ponderado
+    {1000:40%, 5000:30%, 10000:20%, 50000:10%} (carga média ~8.900).
+  - TRÁFEGO DE ATAQUE (W-EDoS): uma janela única e sustentada, concentrada SÓ no
+    endpoint mais caro (work=50000) — um endpoint LEGÍTIMO, idêntico por requisição
+    ao tráfego pesado normal ("network-similar"): a furtividade NÃO é baixo volume de
+    impacto, é usar um recurso legítimo caro para inflar o consumo sem anomalia de rede.
+  - Registra por execução: métricas de infra (CPU, nº de instâncias, decisão de
+    escalonamento, memória), log de RTT por requisição (com rótulo benigno/ataque e a
+    carga 'work'), e captura de pacotes rotulada.
+  - Linha do tempo "ISO2-B" de cada execução (780 s): 0-300 s só normal (janela de
+    baseline), 300-600 s ataque (5 min), 600-780 s final.
+
+2.2 DETECTORES ESTATÍSTICOS sobre o RTT (baseline do trabalho)
+  - Trio sobre janelas deslizantes do RTT (20 s, passo 10 s), tudo RELATIVO À
+    BASELINE do próprio run: (i) CUSUM (soma cumulativa com reset), (ii) Z-score
+    robusto, (iii) Entropia (divergência de Jensen-Shannon do histograma de RTT), e
+    um detector COMBINADO (média da janela > 1,8× a baseline E (Z OU CUSUM)).
+  - Fundamentados na literatura de detecção estatística de DDoS (CUSUM+entropia;
+    Z-score+entropia — ver artigos da seção 4.D).
+
+2.3 ANALISADOR DE INFRAESTRUTURA (adaptado do EDiSON)
+  - Indicador único X_infra = (nº de instâncias) × (CPU média por instância) = carga
+    computacional agregada da frota; anomalia quando X_infra > μ + 3σ da baseline
+    [60,300) de forma sustentada (mesmo esquema baseline-relativo dos detectores de
+    RTT). É uma SIMPLIFICAÇÃO do modelo EDiSON (Sotelo Monge et al.): mantém o
+    indicador de CPU e o intervalo de predição, descarta a entropia de Rényi do RTT
+    e o clustering (DBSCAN) do EDiSON original.
+  - Papel conceitual: a infra vê o dano econômico (recall alto) mas é INESPECÍFICA
+    (CPU sobe por carga legítima, gargalo de rede, instabilidade), então não "crava"
+    ataque sozinha; a fusão rígida (AND) com o detector de RTT FALHA no furtivo
+    (porque o RTT fica em silêncio) — o que motiva a ML.
+
+2.4 APRENDIZADO DE MÁQUINA (etapa atual)
+  - Dataset por JANELA (20 s/passo 10 s): descritores do RTT CRU (média, desvio,
+    percentis, IQR, inter-chegada, taxa) como braço "fluxo"; e features de infra
+    (X_infra, Δ e z-score vs baseline, nº de instâncias, memória) como braço "+infra".
+    Rótulo por janela (ataque/benigno), split por RUN (GroupKFold, sem vazamento).
+  - Três modelos (literatura): Random Forest, XGBoost, LightGBM; desbalanceamento
+    tratado com SMOTE-ENN, escala Min-Max (pipeline do artigo-base P1).
+  - Contribuição: comparar fluxo-só × fluxo+infra e mostrar, por importância de
+    atributos, que a infraestrutura domina a detecção do furtivo.
+
+================================================================================
+3. PILARES TEÓRICOS QUE A FUNDAMENTAÇÃO DEVE COBRIR (com os artigos de base)
+================================================================================
+Sugestão de tópicos/seções da fundamentação (você pode reorganizar), cada um
+amarrado às referências:
+
+  3.1 Computação em nuvem e autoescalonamento
+      - Definição de nuvem, modelos de serviço/implantação, elasticidade e o MODELO
+        DE PAGAMENTO POR USO (pay-as-you-go) — base econômica do EDoS. [NIST 800-145]
+      - Autoescalonamento (horizontal/vertical), gatilhos por métrica (CPU), atraso de
+        provisionamento — e como isso vira SUPERFÍCIE DE ATAQUE. [Exploiting Kubernetes
+        Autoscaling for EDoS; Yo-Yo EDoS]
+
+  3.2 Negação de serviço: DoS, DDoS, LDoS e EDoS/FRC
+      - Taxonomia: DoS/DDoS volumétrico × LDoS (low-rate, furtivo) × EDoS/FRC
+        (Economic Denial of Sustainability / Fraudulent Resource Consumption): o alvo
+        do EDoS é o CUSTO/sustentabilidade financeira, não a disponibilidade.
+      - Por que EDoS é classificado como LDoS/furtivo e por que detectores de DDoS de
+        alto volume falham. [Low-Rate DoS Survey; EDoS mitigation approaches & open
+        challenges; Detection of EDoS threats; Stackelberg Game; Enhancing cloud
+        resilience; Controlled Virtual Resource Access]
+
+  3.3 Ataques furtivos ao autoescalonamento (modelo do ataque)
+      - Yo-Yo attack (oscilação de carga explorando o atraso do autoescalonamento) e a
+        exploração de autoscaling em Kubernetes — fundamentam o modelo de W-EDoS deste
+        trabalho (forçar escalonamento com recurso legítimo caro). [Yo-Yo EDoS;
+        Exploiting Kubernetes Autoscaling for EDoS]
+
+  3.4 Detecção estatística / por anomalia (baseline de detecção)
+      - CUSUM, entropia e Z-score para detecção de DDoS/anomalia; conceitos de
+        baseline, janela deslizante, limiar. [CUSUM+entropy for DDoS; ZF-DDOS
+        (Z-score + fast-entropy); Application of anomaly detection for SYN flooding]
+
+  3.5 Modelo EDiSON e detecção baseada em infraestrutura
+      - O modelo EDiSON (Sotelo Monge, Maestre Vidal, Martínez Pérez, 2019, Computer
+        Communications 145:284-308): indicadores de CPU/instâncias, previsão por
+        Suavização Exponencial Dupla (Holt), intervalo de predição, e a fusão de
+        indicadores de infra + aplicação. (VERIFIQUE se o PDF está na pasta; se não,
+        use a citação completa acima. Também há o modelo de tráfego multimodal de
+        Sotelo Monge ~2017, base do tráfego normal multi-endpoint.)
+
+  3.6 Aprendizado de máquina para detecção de EDoS
+      - Ensembles de árvore (Random Forest, XGBoost, LightGBM) como estado da arte em
+        dados tabulares/furtivos; tratamento de DESBALANCEAMENTO de classes
+        (SMOTE-ENN); otimização de hiperparâmetros (busca aleatória/bayesiana e
+        metaheurísticas). Panorama de ML/DL para EDoS. [P1 (artigo-base);
+        de Lima/Bordim/Alchieri; EDoS Detection using ML; AI-Algorithm-Based EDoS;
+        Deep Learning to Mitigate EDoS; EDoS Detection using GANs; EDoS attention
+        flow-based in SDN; Dynamic EDoS Detection in SDN; Detection of EDoS using Time
+        Spent on a Web Page]
+
+================================================================================
+4. ARTIGOS DE REFERÊNCIA (pasta "Artigos colocados/")
+================================================================================
+A) Fundamentos de nuvem / autoescalonamento
+   - nistspecialpublication800-145.pdf  (definição NIST de computação em nuvem)
+   - Exploitin Kubernets Autoscaling for EDoS.pdf  (exploração do autoscaling)
+
+B) EDoS: definição, panorama, mitigação, modelagem econômica
+   - Economic_denial_of_sustainability_EDoS_mitigation_approaches_in_cloud_Analysis_and_open_challenges.pdf  (SURVEY — ótimo p/ estado da arte e lacunas)
+   - Detection of economic denial of sustainability (EDoS) threats in.pdf
+   - Controlled Virtual Resource Access to Mitigate EDoS ... Cloud Infrastructures.pdf
+   - Enhancing public cloude resilience.pdf
+   - Stackelberg Game.pdf  (modelagem teórica de jogos do EDoS)
+
+C) Ataques furtivos / low-rate / ao autoescalonamento (modelo do ataque)
+   - Yo-Yo_EDoS_Attack.pdf  (ataque Yo-Yo ao autoscaling — referência direta do modelo)
+   - Low-Rate_DoS_Attacks_Detection_Defense_and_Challenges_A_Survey.pdf  (SURVEY LDoS)
+   - Application_of_anomaly_detection_algorithms_for_detecting_SYN_flooding_attacks.pdf
+
+D) Detecção estatística (base do trio CUSUM/entropia/Z)
+   - Cusum_-_entropy_an_efficient_method_for_DDoS_attack_detection.pdf
+   - ZF-DDOS_An_Enhanced_Statistical-Based_DDoS_Detection_Approach_using_Integrated_Z-Score_and_Fast-Entropy_Measures.pdf
+
+E) Detecção por ML / DL para EDoS (base da etapa de ML)
+   - An_Improved_Method_for_Detecting_EDoS_Attacks_in_the_Cloud_With_Hyperparameter_Optimization_and_Metaheuristic_Algorithms.pdf
+     *** ARTIGO-BASE (P1) *** — RF + XGBoost, SMOTE-ENN, otimização por metaheurística
+     (Bat Algorithm) e busca aleatória/bayesiana; EDoS tratado como LDoS/furtivo;
+     métricas Accuracy/Precision/Recall/F1; dataset UNSW-NB15.
+   - Detecting EDoS Attacks in Cloud Environments Using Machine Learning and Metaheuristic Algorithms.pdf  (predecessor do P1)
+   - Economic_Denial_of_Sustainability_Attack_Detection_Using_Machine_Learning.pdf
+   - Artificial Intelligence Algorithm-Based Economic Denial of.pdf
+   - Deep_Learning_to_Mitigate_Economic_Denial_of_Sustainability_EDoS_Attacks_Cloud_Computing.pdf
+   - Economic_Denial_of_Sustainability_EDoS_Detection_using_GANs_in_SDN-based_Cloud.pdf
+   - Economic_Denial_of_Sustainability_EDoS_attack_detection_by_attention_on_flow-based_in_Software_Defined_Network_SDN.pdf
+   - Dynamic_Economic-Denial-of-Sustainability_EDoS_Detection_in_SDN-based_Cloud.pdf
+   - Detection_of_Economic_Denial_of_Sustainability_Using_Time_Spent_on_a_Web_Page_in_Cloud.pdf
+
+F) Modelo EDiSON e tráfego multimodal (Sotelo Monge) — NÃO necessariamente na pasta:
+   - Sotelo Monge, Maestre Vidal, Martínez Pérez (2019). "Traffic-flow analysis for
+     source-side DDoS recognition on 5G environments" (modelo EDiSON), Computer
+     Communications 145:284-308. (Verifique no acervo; cite completo se faltar.)
+   - Sotelo Monge et al. (~2017) — modelo de tráfego normal multimodal por endpoints
+     (base do tráfego normal deste trabalho).
+
+================================================================================
+5. DOCUMENTOS DO PROJETO (detalhes do método, no repositório)
+================================================================================
+Se precisar de detalhes de implementação/decisões: CLAUDE.md (arquitetura do
+simulador), PLANO_MULTIMODAL_ML.txt (plano multimodal + ML), EDISON_ADAPTADO_INFRA_
+E_ML.txt (adaptação do EDiSON + papel da infra + plano de ML), RELATORIO_WEDOS_13_08.txt
+(caracterização do W-EDoS). São notas internas — use como apoio, não como fonte citável.
+
+================================================================================
+6. INSTRUÇÕES DE ESCRITA (importante)
+================================================================================
+  - AGORA escreva SOMENTE a FUNDAMENTAÇÃO TEÓRICA (background). NÃO escreva Resultados
+    nem Conclusão ainda (virão depois, com os dados).
+  - Comece propondo uma ESTRUTURA DE SEÇÕES (índice) da fundamentação, para eu aprovar
+    antes de redigir o texto corrido.
+  - Para cada conceito, LEIA o(s) PDF(s) correspondente(s) e extraia definições/fórmulas
+    reais. Não atribua afirmações a artigos sem conferir.
+  - Conecte a teoria ao trabalho: ao fim de cada pilar, deixe claro COMO ele fundamenta
+    uma decisão do projeto (ex.: por que EDoS é furtivo -> por que detector de RTT falha
+    -> por que infra+ML).
+  - Sinalize lacunas (conceitos sem artigo de apoio no acervo) para eu buscar referência.
+  - Tom de escrita, template e padrão de citação: SIGA o que já está definido nesta
+    sessão (não troque o estilo).
+================================================================================
