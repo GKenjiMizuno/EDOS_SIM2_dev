@@ -6217,3 +6217,52 @@ Hipótese: subir a WU do normal aproxima o custo/RTT do ataque do normal ->
   Leitura: furtividade robusta em razão BAIXA (2-4x); ponto doce WU_n5000/WU_a10000/
   20% = 4/5. Cai a partir de 5x (1/5); o 20x (2/5) é ruído. losango mostra que
   razões altas escalam 5/5 mas são pegas -> trade-off escala-vs-furtivo.
+
+
+§157. Modelo de custo PARAMETRIZÁVEL (alocação x consumo) — Fase 1
+  Substitui o custo fixo (num_instances x COST_PER_INSTANCE_PER_HOUR=0,02 x
+  duração, impresso só no console) por DOIS modelos calculados a partir do
+  simulation_metrics.csv.
+  Motivação: separar o custo de ALOCAÇÃO (recurso reservado por instância, estilo
+  VM/contêiner provisionado) do custo de CONSUMO (recurso efetivamente usado,
+  estilo serverless/pay-per-use), para sustentar a análise de custo do W-EDoS no
+  TCC (o ataque furtivo infla alocação sem inflar footprint por contêiner).
+
+  config.py: removido COST_PER_INSTANCE_PER_HOUR. Novos parâmetros:
+    FOOTPRINT_VCPU=2, FOOTPRINT_MEM_MIB=32 (recurso DECLARADO por instância),
+    PRICE_ALOC_VCPU_HOUR / PRICE_ALOC_GIB_HOUR / PRICE_CONS_CORE_HOUR /
+    PRICE_CONS_GIB_HOUR = None (None = reportar só unidades físicas).
+    Novo COST_SUMMARY_LOG_FILE="cost_summary.csv".
+
+  cost_calculator.py: reescrito. calcular_custos(metrics, t0=None, t1=None) aceita
+    um caminho de CSV ou DataFrame e integra no tempo com np.trapz no intervalo
+    [t0,t1) — MESMO método de build_core.custo_janela. Físico: inst_s=∫N dt;
+    core_s=∫N*cpu/100 dt; mem_gib_s=∫N*mem/1024 dt (CPU e memória são MÉDIA por
+    instância no CSV; frota = N x média). Alocação: vcpu_h, gib_h a partir do
+    footprint. Consumo: core_h, mem_gib_h. Custo em $ só se os preços != None.
+    Retorna um dict; resumo_texto() e gravar_resumo_csv() auxiliam. Removidas as
+    funções antigas calculate_instance_cost / calculate_total_cost_from_intervals
+    (dependiam da constante removida).
+
+  Parametrização pelo MESMO mecanismo dos demais parâmetros:
+    - CLI (main_orchestrator.py): flags --footprint-vcpu, --footprint-mem-mib,
+      --price-aloc-vcpu-hour, --price-aloc-gib-hour, --price-cons-core-hour,
+      --price-cons-gib-hour (aplicadas após o --perfil, sobrescrevendo-o).
+    - Perfis (perfis_endpoints.py): as 6 chaves entraram em EXEC_KEYS e no mapa de
+      aplicar_no_config; perfil_para_comando pula preços None.
+    - Assistente (configurar_simulador.py): nova seção coletar_custo() opcional.
+
+  main_orchestrator.py: no fim da execução, troca a impressão de "Total Fictional
+    Cost" pelo resumo dos dois modelos e grava cost_summary.csv (1 linha, colunas =
+    chaves do dict + parâmetros usados). run_scaling_affected_rerun.py move
+    cost_summary.csv -> cost_summary_<suffix>.csv junto dos demais da execução.
+    A variável instance_intervals_for_cost (e o trecho que só a alimentava) foi
+    REMOVIDA, pois o custo agora vem do CSV.
+    main_orchestrator_back.py (backup morto, que ainda usava a função antiga
+    calculate_total_cost_from_intervals) foi APAGADO (git rm); nada o importava.
+
+  Verificado OFFLINE (sem simular): aplicado a 3 metrics_*.csv da bateria principal
+    (160/25, 240/15, 320/1 rep1) em [300,600): inst_s == custo_atk_janela do
+    perrun_v2.csv e core_h*3600 / mem_gib_h*3600 == cpu_core_s / mem_GB_s do
+    fase0_perrun_custo.csv (batem exatamente). Self-test sintético em
+    cost_calculator.py. Backups em backups/fase1_custo/.

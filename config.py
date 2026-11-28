@@ -43,13 +43,24 @@ HTTP_ATTACK_TARGET_URL_BASE = "http://localhost" # The orchestrator will add the
 HTTP_ATTACK_REQUESTS_PER_SECOND_PER_ATTACKER = 10 # RPS per attacking thread --- 5 foi um valor incial com bom resultado
 HTTP_ATTACK_NUM_ATTACKERS = 4 # Number of concurrent attacking threads/processes  -- 2 foi um valor incial com bom resultado
 
-# --- Configurações de Custo (Fictício) ---
-COST_PER_INSTANCE_PER_HOUR = 0.02 # Example cost
+# --- Modelo de custo parametrizável (Fase 1) ---
+# Dois modelos calculados em cost_calculator.py a partir do simulation_metrics.csv:
+#   ALOCAÇÃO = cobra o recurso DECLARADO por instância durante o tempo ativo
+#              (estilo VM/contêiner provisionado: paga-se o reservado).
+#   CONSUMO  = cobra o recurso EFETIVAMENTE usado (estilo serverless/pay-per-use).
+FOOTPRINT_VCPU = 2          # vCPU declarados por instância (hipótese: pool de 2 processos)
+FOOTPRINT_MEM_MIB = 32      # memória declarada por instância, MiB (hipótese: ~2x o pico observado de 17,5 MiB)
+# Preços (None = não cobrar em dinheiro; reportar só unidades físicas):
+PRICE_ALOC_VCPU_HOUR = None # preço por vCPU·h ALOCADO (reservado)
+PRICE_ALOC_GIB_HOUR = None  # preço por GiB·h ALOCADO (reservado)
+PRICE_CONS_CORE_HOUR = None # preço por núcleo·h efetivamente USADO
+PRICE_CONS_GIB_HOUR = None  # preço por GiB·h efetivamente USADO
 # EGRESS_TRAFFIC_COST_PER_GB = 0.09 # Can add later if you measure egress
 
 # --- Nomes de arquivos de Log ---
 METRICS_LOG_FILE = "simulation_metrics.csv"
 RTT_LOG_FILE = "rtt_log.csv"
+COST_SUMMARY_LOG_FILE = "cost_summary.csv"   # resumo dos dois modelos de custo (1 linha)
 
 # ... outras configurações ...
 HTTP_REQUEST_TIMEOUT_SECONDS = 10.0 # Timeout para cada requisição HTTP individual (em segundos)

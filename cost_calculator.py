@@ -1,106 +1,140 @@
 # edos_docker_simulation/cost_calculator.py
+"""Modelo de custo PARAMETRIZÁVEL do simulador EDoS/W-EDoS (Fase 1).
+
+Calcula DOIS modelos de cobrança a partir de um simulation_metrics.csv (caminho)
+ou de um DataFrame com as colunas elapsed_time_s, num_instances,
+average_cpu_percent e mem_usage, num intervalo [t0, t1) opcional (padrão: a
+execução inteira).
+
+  MODELO DE ALOCAÇÃO (recurso reservado):
+    Cobra o recurso DECLARADO por instância durante o tempo em que ela esteve
+    ativa -- é o modelo de VMs/contêineres provisionados: você paga pela
+    instância reservada, usando-a ou não. Depende de FOOTPRINT_VCPU e
+    FOOTPRINT_MEM_MIB (quanto cada instância "reserva").
+
+  MODELO DE CONSUMO (recurso usado):
+    Cobra o recurso EFETIVAMENTE consumido -- é o modelo serverless/pay-per-use:
+    você paga núcleo-segundo e memória-segundo realmente usados. Usa as colunas
+    do simulation_metrics.csv: average_cpu_percent (MÉDIA por instância, 100% = 1
+    núcleo) e mem_usage (MÉDIA por instância, em MiB; já sem page cache).
+    A memória total da frota = num_instances × mem_usage.
+
+Integração no tempo = np.trapz(série, tempo) no intervalo, o MESMO método de
+build_core.custo_janela (instância-segundos = ∫ N(t) dt).
+
+Preços (config.PRICE_*): se forem None, o custo em dinheiro não é calculado e
+apenas as unidades físicas são reportadas.
+"""
+import numpy as np
+import pandas as pd
 import config
 
-def calculate_instance_cost(num_instances, active_duration_seconds):
-    """
-    Calculates the fictional cost based on the number of instances and their active duration.
+
+def _trapz(te, y, t0, t1):
+    """Integral no tempo de `y` em [t0, t1), idêntica a build_core.custo_janela."""
+    msk = (te >= t0) & (te < t1)
+    if msk.sum() < 2:
+        return float("nan")
+    return float(np.trapz(y[msk], te[msk]))
+
+
+def calcular_custos(metrics, t0=None, t1=None):
+    """Calcula os dois modelos de custo (alocação e consumo).
 
     Args:
-        num_instances (int): The number of active instances.
-        active_duration_seconds (float): The duration in seconds these instances were active.
+        metrics: caminho de um simulation_metrics.csv OU um pandas.DataFrame com
+            as colunas elapsed_time_s, num_instances, average_cpu_percent, mem_usage.
+        t0, t1: início/fim do intervalo [t0, t1) em segundos. Se None, usa a
+            execução inteira.
 
     Returns:
-        float: The calculated fictional cost.
+        dict com o intervalo, os parâmetros usados (footprint e preços), as
+        unidades físicas integradas e, se houver preços, os custos em dinheiro.
     """
-    if num_instances <= 0 or active_duration_seconds <= 0:
-        return 0.0
+    m = pd.read_csv(metrics) if isinstance(metrics, str) else metrics
+    te = m["elapsed_time_s"].values.astype(float)
+    ni = m["num_instances"].values.astype(float)
+    cpu = m["average_cpu_percent"].values.astype(float)   # média/inst, 100% = 1 núcleo
+    mem = m["mem_usage"].values.astype(float)             # média/inst, MiB (sem cache)
+    if t0 is None:
+        t0 = float(te.min())
+    if t1 is None:
+        t1 = float(te.max()) + 1e-9        # inclui o último tick
 
-    # Converter a duração para horas, pois o custo é por hora
-    active_duration_hours = active_duration_seconds / 3600.0
-    
-    cost = num_instances * config.COST_PER_INSTANCE_PER_HOUR * active_duration_hours
-    return cost
+    # ---- unidades físicas integradas no tempo (frota = N × média/inst) ----
+    inst_s = _trapz(te, ni, t0, t1)                         # instância-segundos (== custo atual)
+    core_s = _trapz(te, ni * cpu / 100.0, t0, t1)          # núcleo-segundos efetivamente usados
+    mem_gib_s = _trapz(te, ni * mem / 1024.0, t0, t1)      # GiB-segundos usados (base binária)
 
-# No futuro, poderíamos adicionar mais granularidade, por exemplo,
-# se cada instância tivesse um custo diferente ou se quiséssemos
-# calcular o custo incrementalmente durante a simulação.
-# Por enquanto, esta função pode ser chamada no final da simulação
-# ou periodicamente para obter um custo acumulado.
+    # ---- MODELO DE ALOCAÇÃO (recurso declarado por instância) ----
+    vcpu_h = config.FOOTPRINT_VCPU * inst_s / 3600.0
+    gib_h = (config.FOOTPRINT_MEM_MIB / 1024.0) * inst_s / 3600.0
+    # ---- MODELO DE CONSUMO (recurso efetivamente usado) ----
+    core_h = core_s / 3600.0
+    mem_gib_h = mem_gib_s / 3600.0
 
-# Para um custo acumulado, o orquestrador precisaria manter o controle
-# do tempo de atividade de cada configuração de número de instâncias.
-# Exemplo:
-# total_cost = 0
-# N instâncias ativas por T1 segundos: total_cost += calculate_instance_cost(N, T1)
-# M instâncias ativas por T2 segundos: total_cost += calculate_instance_cost(M, T2)
+    pav, pag = config.PRICE_ALOC_VCPU_HOUR, config.PRICE_ALOC_GIB_HOUR
+    pcc, pcg = config.PRICE_CONS_CORE_HOUR, config.PRICE_CONS_GIB_HOUR
+    custo_aloc = (pav * vcpu_h + pag * gib_h) if (pav is not None and pag is not None) else None
+    custo_cons = (pcc * core_h + pcg * mem_gib_h) if (pcc is not None and pcg is not None) else None
 
-def calculate_total_cost_from_intervals(instance_intervals):
-    """
-    Calculates the total fictional cost from a list of intervals where
-    a certain number of instances were active.
-
-    Args:
-        instance_intervals (list of tuples): 
-            A list where each tuple is (num_instances, duration_seconds_for_this_num_instances).
-            Example: [(1, 60), (2, 120), (1, 30)] 
-                     means 1 instance ran for 60s, then 2 for 120s, then 1 for 30s.
-    
-    Returns:
-        float: The total calculated fictional cost.
-    """
-    total_cost = 0.0
-    for num_instances, duration_seconds in instance_intervals:
-        total_cost += calculate_instance_cost(num_instances, duration_seconds)
-    return total_cost
+    return dict(
+        t0=t0, t1=t1,
+        # parâmetros usados
+        footprint_vcpu=config.FOOTPRINT_VCPU, footprint_mem_mib=config.FOOTPRINT_MEM_MIB,
+        price_aloc_vcpu_hour=pav, price_aloc_gib_hour=pag,
+        price_cons_core_hour=pcc, price_cons_gib_hour=pcg,
+        # físico
+        inst_s=inst_s, core_s=core_s, mem_gib_s=mem_gib_s,
+        # alocação
+        aloc_vcpu_h=vcpu_h, aloc_gib_h=gib_h,
+        # consumo
+        cons_core_h=core_h, cons_mem_gib_h=mem_gib_h,
+        # dinheiro (None se sem preços)
+        custo_aloc=custo_aloc, custo_cons=custo_cons,
+    )
 
 
-# --- Self-test section (optional, for direct testing of this module) ---
+def resumo_texto(c):
+    """Resumo legível dos dois modelos (unidades físicas; dinheiro só se houver preços)."""
+    L = [f"[custo] intervalo [{c['t0']:.0f},{c['t1']:.0f}) s  "
+         f"(footprint: {c['footprint_vcpu']} vCPU, {c['footprint_mem_mib']} MiB/inst)"]
+    L.append(f"  ALOCAÇÃO (reservado): {c['aloc_vcpu_h']:.4f} vCPU·h | {c['aloc_gib_h']:.4f} GiB·h"
+             f"   [inst_s={c['inst_s']:.1f}]")
+    L.append(f"  CONSUMO  (usado):     {c['cons_core_h']:.4f} núcleo·h | {c['cons_mem_gib_h']:.4f} GiB·h"
+             f"   [core_s={c['core_s']:.1f}, mem={c['mem_gib_s']:.1f} GiB·s]")
+    if c["custo_aloc"] is not None or c["custo_cons"] is not None:
+        ca = "--" if c["custo_aloc"] is None else f"{c['custo_aloc']:.4f}"
+        cc = "--" if c["custo_cons"] is None else f"{c['custo_cons']:.4f}"
+        L.append(f"  $ alocação = {ca} | $ consumo = {cc}")
+    else:
+        L.append("  (preços não definidos -> só unidades físicas)")
+    return "\n".join(L)
+
+
+def gravar_resumo_csv(caminho, c):
+    """Grava o dict de custos como UMA linha CSV (colunas = chaves do dict,
+    incluindo os parâmetros usados). Retorna o caminho."""
+    pd.DataFrame([c]).to_csv(caminho, index=False)
+    return caminho
+
+
+# --- Self-test OFFLINE (sem Docker, sem simular): série sintética ----------
 if __name__ == "__main__":
-    print("--- Running cost_calculator.py self-test ---")
-
-    # Cenário 1: 2 instâncias ativas por 1 hora (3600 segundos)
-    cost1 = calculate_instance_cost(num_instances=2, active_duration_seconds=3600)
-    expected_cost1 = 2 * config.COST_PER_INSTANCE_PER_HOUR * 1
-    print(f"\nTest 1: 2 instances for 1 hour")
-    print(f"Configured cost per instance per hour: ${config.COST_PER_INSTANCE_PER_HOUR:.2f}")
-    print(f"Calculated cost: ${cost1:.4f}")
-    print(f"Expected cost: ${expected_cost1:.4f}")
-    assert abs(cost1 - expected_cost1) < 0.0001 # Comparação de floats
-
-    # Cenário 2: 3 instâncias ativas por 30 minutos (1800 segundos)
-    cost2 = calculate_instance_cost(num_instances=3, active_duration_seconds=1800)
-    expected_cost2 = 3 * config.COST_PER_INSTANCE_PER_HOUR * 0.5
-    print(f"\nTest 2: 3 instances for 30 minutes")
-    print(f"Calculated cost: ${cost2:.4f}")
-    print(f"Expected cost: ${expected_cost2:.4f}")
-    assert abs(cost2 - expected_cost2) < 0.0001
-
-    # Cenário 3: Sem instâncias ou sem tempo
-    cost3_1 = calculate_instance_cost(num_instances=0, active_duration_seconds=3600)
-    cost3_2 = calculate_instance_cost(num_instances=2, active_duration_seconds=0)
-    print(f"\nTest 3: No instances or no time")
-    print(f"Cost with 0 instances: ${cost3_1:.4f}")
-    print(f"Cost with 0 seconds: ${cost3_2:.4f}")
-    assert cost3_1 == 0.0
-    assert cost3_2 == 0.0
-
-    # Cenário 4: Teste com calculate_total_cost_from_intervals
-    intervals = [
-        (1, 3600),       # 1 instância por 1 hora
-        (3, 1800),       # 3 instâncias por 0.5 horas
-        (2, 7200)        # 2 instâncias por 2 horas
-    ]
-    total_cost_intervals = calculate_total_cost_from_intervals(intervals)
-    
-    expected_cost_interval1 = 1 * config.COST_PER_INSTANCE_PER_HOUR * 1.0
-    expected_cost_interval2 = 3 * config.COST_PER_INSTANCE_PER_HOUR * 0.5
-    expected_cost_interval3 = 2 * config.COST_PER_INSTANCE_PER_HOUR * 2.0
-    expected_total_cost_intervals = expected_cost_interval1 + expected_cost_interval2 + expected_cost_interval3
-
-    print(f"\nTest 4: Using calculate_total_cost_from_intervals")
-    print(f"Intervals: {intervals}")
-    print(f"Calculated total cost: ${total_cost_intervals:.4f}")
-    print(f"Expected total cost: ${expected_total_cost_intervals:.4f}")
-    assert abs(total_cost_intervals - expected_total_cost_intervals) < 0.0001
-
-    print("\n--- cost_calculator.py self-test complete ---")
+    print("--- cost_calculator.py self-test (DataFrame sintético) ---")
+    # 2 instâncias constantes por 100 s, CPU 50%/inst, 16 MiB/inst.
+    df = pd.DataFrame({
+        "elapsed_time_s": np.arange(0, 101, 5.0),
+        "num_instances": 2,
+        "average_cpu_percent": 50.0,
+        "mem_usage": 16.0,
+    })
+    c = calcular_custos(df)
+    print(resumo_texto(c))
+    # checagens analíticas: inst_s=2*100=200; core_s=2*0.5*100=100; mem=2*16/1024*100
+    assert abs(c["inst_s"] - 200.0) < 1e-6, c["inst_s"]
+    assert abs(c["core_s"] - 100.0) < 1e-6, c["core_s"]
+    assert abs(c["mem_gib_s"] - (2 * 16 / 1024.0 * 100)) < 1e-6, c["mem_gib_s"]
+    assert abs(c["aloc_vcpu_h"] - (config.FOOTPRINT_VCPU * 200.0 / 3600.0)) < 1e-9
+    assert c["custo_aloc"] is None and c["custo_cons"] is None  # preços None por padrão
+    print("OK: unidades físicas conferidas; custo em dinheiro None (sem preços).")

@@ -158,6 +158,26 @@ def coletar_timing():
     return ex
 
 
+def coletar_custo():
+    """Modelo de custo (Fase 1): footprint declarado por instância e preços
+    opcionais (alocação x consumo). Tudo opcional."""
+    ex = {}
+    print("\n--- Modelo de custo (opcional) ---")
+    if not _sim_nao("Personalizar footprint/preços do modelo de custo?", padrao=False):
+        print("  -> usando os valores atuais de config.py (footprint declarado; preços).")
+        return ex
+    ex["footprint_vcpu"] = _ler_float("  vCPU declarados por instância (--footprint-vcpu)",
+                                      minimo=0.0, padrao=float(config.FOOTPRINT_VCPU))
+    ex["footprint_mem_mib"] = _ler_float("  Memória declarada por instância em MiB (--footprint-mem-mib)",
+                                         minimo=0.0, padrao=float(config.FOOTPRINT_MEM_MIB))
+    if _sim_nao("  Definir preços (para custo em dinheiro)?", padrao=False):
+        ex["price_aloc_vcpu_hour"] = _ler_float("    preço por vCPU·h alocado (--price-aloc-vcpu-hour)", minimo=0.0)
+        ex["price_aloc_gib_hour"] = _ler_float("    preço por GiB·h alocado (--price-aloc-gib-hour)", minimo=0.0)
+        ex["price_cons_core_hour"] = _ler_float("    preço por núcleo·h usado (--price-cons-core-hour)", minimo=0.0)
+        ex["price_cons_gib_hour"] = _ler_float("    preço por GiB·h usado (--price-cons-gib-hour)", minimo=0.0)
+    return ex
+
+
 # --------------------------------------------------------------------------- #
 # Fluxo principal
 # --------------------------------------------------------------------------- #
@@ -174,6 +194,7 @@ def main():
     ataque = escolher_ataque(endpoints)
     execucao = coletar_trafego()
     execucao.update(coletar_timing())
+    execucao.update(coletar_custo())
 
     perfil = {"endpoints": endpoints, "ataque_endpoint": ataque}
     if execucao:

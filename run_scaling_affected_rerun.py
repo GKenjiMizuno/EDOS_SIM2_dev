@@ -66,6 +66,7 @@ def run_and_collect(cmd_args, dir_path, suffix, save_attack_summary=True,
     move_if_exists("simulation_metrics.csv", "metrics_")
     move_if_exists("rtt_log.csv", "rtt_log_")
     move_if_exists("traffic_capture.csv", "traffic_capture_")
+    move_if_exists("cost_summary.csv", "cost_summary_")   # resumo de custo (Fase 1)
 
     if save_attack_summary:
         move_if_exists("attack_summary_log.csv", "attack_summary_log_")

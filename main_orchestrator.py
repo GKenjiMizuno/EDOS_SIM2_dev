@@ -39,6 +39,14 @@ def parse_args():
                              'trafego normal. Sem a flag, usa --normal-work-units (modo single).')
     parser.add_argument("--attack-start", type=int, default=None)
     parser.add_argument("--pulse-duration", type=int, default=None)
+    # Modelo de custo parametrizável (Fase 1): footprint declarado por instância
+    # e preços opcionais (alocação x consumo). Ver cost_calculator.py.
+    parser.add_argument("--footprint-vcpu", type=float, default=None)
+    parser.add_argument("--footprint-mem-mib", type=float, default=None)
+    parser.add_argument("--price-aloc-vcpu-hour", type=float, default=None)
+    parser.add_argument("--price-aloc-gib-hour", type=float, default=None)
+    parser.add_argument("--price-cons-core-hour", type=float, default=None)
+    parser.add_argument("--price-cons-gib-hour", type=float, default=None)
     parser.add_argument("--perfil", type=str, default=None,
                         help="Nome de um perfil salvo em perfis_endpoints.json "
                              "(menu multi-endpoint + alvo do ataque + execução). "
@@ -130,8 +138,6 @@ def main():
     next_tick = start_time
 
     simulation_duration = config.SIMULATION_DURATION_SECONDS
-    
-    instance_intervals_for_cost = [] # Para cálculo de custo
 
     # --- Inicialização da flag de ataque do injetor ---
     # Garante que o injetor comece limpo. (traffic_injector.py foi alterado para usar attacker_threads)
@@ -411,11 +417,8 @@ def main():
         # 5. Registrar métricas no CSV
         host_cpu_percent = host_stats.get_host_cpu_percent()
         log_metrics_to_csv(elapsed_time_seconds, num_instances_after_scaling, avg_cpu, avg_mem_app_mb,avg_rtt, scaling_decision, current_active_container_names,label, host_cpu_percent)
-        
-        # 6. Acumular dados para cálculo de custo
-        instance_intervals_for_cost.append((num_instances_after_scaling, config.MONITOR_INTERVAL_SECONDS))
-        
-        # 7. Aguardar próximo ciclo
+
+        # 6. Aguardar próximo ciclo
         # Calcular tempo real da iteração e dormir apenas o necessário
         next_tick += config.MONITOR_INTERVAL_SECONDS
         sleep_time = next_tick - time.monotonic()
@@ -458,11 +461,18 @@ def main():
     except Exception:
         pass
 
-    if hasattr(cost_calculator, 'calculate_total_cost_from_intervals'):
-        total_simulation_cost = cost_calculator.calculate_total_cost_from_intervals(instance_intervals_for_cost)
-        print(f"[Orchestrator] Simulation Complete. Total Fictional Cost: ${total_simulation_cost:.4f}")
-    else:
-        print("[Orchestrator] Simulation Complete. Cost calculation module/function not found.")
+    # Resumo de custo pelos DOIS modelos (alocação x consumo), calculado a partir
+    # do simulation_metrics.csv recém-escrito (execução inteira). Grava
+    # cost_summary.csv ao lado dos demais arquivos (uma linha, colunas = chaves do
+    # dicionário + parâmetros usados). Ver cost_calculator.calcular_custos.
+    try:
+        custos = cost_calculator.calcular_custos(config.METRICS_LOG_FILE)
+        print("[Orchestrator] Simulation Complete. Resumo de custo (modelos alocação x consumo):")
+        print(cost_calculator.resumo_texto(custos))
+        cost_calculator.gravar_resumo_csv(config.COST_SUMMARY_LOG_FILE, custos)
+        print(f"[Orchestrator] Cost summary logged in: {config.COST_SUMMARY_LOG_FILE}")
+    except Exception as e_cost:
+        print(f"[Orchestrator] Simulation Complete. Could not compute cost summary: {e_cost}")
     print(f"[Orchestrator] Metrics logged in: {config.METRICS_LOG_FILE}")
 
 # --- Bloco de Execução Principal ---
@@ -537,6 +547,26 @@ if __name__ == "__main__":
         if args.pulse_duration is not None:
             config.PULSE_DURATION = args.pulse_duration
             print(f"Attack window duration set to: {config.PULSE_DURATION}")
+
+        # Modelo de custo (Fase 1): footprint declarado e preços (alocação x consumo).
+        if args.footprint_vcpu is not None:
+            config.FOOTPRINT_VCPU = args.footprint_vcpu
+            print(f"Footprint vCPU/instância set to: {config.FOOTPRINT_VCPU}")
+        if args.footprint_mem_mib is not None:
+            config.FOOTPRINT_MEM_MIB = args.footprint_mem_mib
+            print(f"Footprint memória/instância (MiB) set to: {config.FOOTPRINT_MEM_MIB}")
+        if args.price_aloc_vcpu_hour is not None:
+            config.PRICE_ALOC_VCPU_HOUR = args.price_aloc_vcpu_hour
+            print(f"Preço alocação por vCPU·h set to: {config.PRICE_ALOC_VCPU_HOUR}")
+        if args.price_aloc_gib_hour is not None:
+            config.PRICE_ALOC_GIB_HOUR = args.price_aloc_gib_hour
+            print(f"Preço alocação por GiB·h set to: {config.PRICE_ALOC_GIB_HOUR}")
+        if args.price_cons_core_hour is not None:
+            config.PRICE_CONS_CORE_HOUR = args.price_cons_core_hour
+            print(f"Preço consumo por núcleo·h set to: {config.PRICE_CONS_CORE_HOUR}")
+        if args.price_cons_gib_hour is not None:
+            config.PRICE_CONS_GIB_HOUR = args.price_cons_gib_hour
+            print(f"Preço consumo por GiB·h set to: {config.PRICE_CONS_GIB_HOUR}")
 
         main()
     except KeyboardInterrupt:

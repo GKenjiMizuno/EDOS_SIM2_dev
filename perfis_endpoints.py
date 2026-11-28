@@ -40,6 +40,13 @@ EXEC_KEYS = {
     "duration": "--duration",
     "attack_start": "--attack-start",
     "pulse_duration": "--pulse-duration",
+    # Modelo de custo (Fase 1): footprint declarado e preços (None = sem preço).
+    "footprint_vcpu": "--footprint-vcpu",
+    "footprint_mem_mib": "--footprint-mem-mib",
+    "price_aloc_vcpu_hour": "--price-aloc-vcpu-hour",
+    "price_aloc_gib_hour": "--price-aloc-gib-hour",
+    "price_cons_core_hour": "--price-cons-core-hour",
+    "price_cons_gib_hour": "--price-cons-gib-hour",
 }
 
 
@@ -146,7 +153,10 @@ def perfil_para_comando(perfil, python="python", script="main_orchestrator.py"):
               "--work-units", str(perfil["ataque_endpoint"])]
     for k, flag in EXEC_KEYS.items():
         if k in perfil.get("execucao", {}):
-            partes += [flag, str(perfil["execucao"][k])]
+            v = perfil["execucao"][k]
+            if v is None:        # preço não definido: não emite a flag (usa o default do config)
+                continue
+            partes += [flag, str(v)]
     return partes
 
 
@@ -171,6 +181,13 @@ def aplicar_no_config(perfil, config):
         "duration": "SIMULATION_DURATION_SECONDS",
         "attack_start": "ATTACK_START_TIME_SECONDS",
         "pulse_duration": "PULSE_DURATION",
+        # Modelo de custo (Fase 1):
+        "footprint_vcpu": "FOOTPRINT_VCPU",
+        "footprint_mem_mib": "FOOTPRINT_MEM_MIB",
+        "price_aloc_vcpu_hour": "PRICE_ALOC_VCPU_HOUR",
+        "price_aloc_gib_hour": "PRICE_ALOC_GIB_HOUR",
+        "price_cons_core_hour": "PRICE_CONS_CORE_HOUR",
+        "price_cons_gib_hour": "PRICE_CONS_GIB_HOUR",
     }
     for k, v in exec_cfg.items():
         setattr(config, mapa[k], v)
