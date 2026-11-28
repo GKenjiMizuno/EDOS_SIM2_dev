@@ -3,3 +3,6 @@ __pycache__/
 
 # Ambiente virtual da etapa de ML
 .venv_ml/
+
+# Artigos de referencia (PDFs, nao versionar)
+Artigos colocados/
