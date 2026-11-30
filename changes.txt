@@ -6266,3 +6266,74 @@ Hipótese: subir a WU do normal aproxima o custo/RTT do ataque do normal ->
     perrun_v2.csv e core_h*3600 / mem_gib_h*3600 == cpu_core_s / mem_GB_s do
     fase0_perrun_custo.csv (batem exatamente). Self-test sintético em
     cost_calculator.py. Backups em backups/fase1_custo/.
+
+§158: correção do relógio do rtt_log (WSL) + rtt_log em time.monotonic()
+  Contexto: no WSL o time.time() (relógio de parede) usado no campo "timestamp" do
+  rtt_log sofre saltos periódicos. A correção antiga, embutida na carrega() de
+  plot_multi_endpoint_iso2.py e plot_edos_furtivo_robusto_iso2.py, usava o timestamp
+  de CONCLUSÃO e só removia saltos > 2 s; os menores se acumulavam e deslocavam a
+  janela de ataque (em 40 das 90 execuções com ataque o início do ataque ficava
+  deslocado mais de 5 s de 300 s, até 30 s). O simulation_metrics.csv usa
+  time.monotonic() (sem saltos), então os dois arquivos ficavam em bases de tempo
+  diferentes. Diagnóstico completo em tcc_v2/fase2/RELATORIO_ETAPA_A.md.
+
+  Mudanças (Etapa B):
+    - Novo módulo relogio.py com corrigir_relogio(r, limiar=0.2) (função do
+      orientador): reconstrói o tempo a partir do instante de ENVIO
+      (timestamp - rtt/1000), ordena por envio e remove saltos > 0,2 s.
+    - plot_multi_endpoint_iso2.py e plot_edos_furtivo_robusto_iso2.py: a carrega()
+      passa a chamar relogio.corrigir_relogio() no lugar das três linhas antigas
+      (tt, lac, assign). Todo o pipeline tcc_v2 que usa mep.carrega herda a correção
+      (build_core/_perrun via audit_core, build_custo, build_stats, calc_fase0,
+      build_figuras, edison).
+    - normal_traffic.py e traffic_injectorV0.py: o campo "timestamp" do rtt_log passa
+      de time.time() para time.monotonic() (mesma base do metrics, sem saltos na
+      origem para execuções futuras). O rtt já era delta de time.monotonic().
+
+  Escopo: o bug afetava os detectores de RTT (Z robusto, CUSUM, divergência de
+  Jensen-Shannon, portão 1,8x) e a parcela RTT do EDiSON. O modelo de custo
+  (cost_calculator sobre o metrics) e a infraestrutura (X=N*u, do metrics) usam o
+  relógio monotônico limpo e NÃO são afetados.
+
+  Não alterados: EntCusumZV3.py (no pipeline da monografia só são usadas as suas
+  constantes calibradas; a detecção é reimplementada sobre o tempo corrigido) e
+  deteccao_pos_lb_extract.py (calibração, Tab. 5.2), que lê timestamp bruto mas será
+  tratado na Etapa C em saída separada, sem mudar os parâmetros da calibração.
+
+  Sem rodar simulações, sem commit. Reanálise (Etapa C) em tcc_v2/fase2/.
+
+§159: remoção de traffic_injector.py (morto) e da constante HTTP_REQUEST_TIMEOUT_SECONDS
+  Validação Fase 3 (item 4c): HTTP_REQUEST_TIMEOUT_SECONDS (config.py) não era usada por
+  nenhuma execução da monografia (o código vivo traffic_injectorV0.py e normal_traffic.py
+  usam timeout=2 s fixo); a constante só era referenciada em traffic_injector.py, o injetor
+  ANTIGO e MORTO (confirmado por grep: não é importado por nenhum script; o orquestrador só
+  importa traffic_injectorV0). Ação:
+    - Apagado traffic_injector.py (git rm, sem commit).
+    - Removida a linha HTTP_REQUEST_TIMEOUT_SECONDS = 10.0 de config.py.
+    - Confirmado por grep que nenhuma referência à constante resta no repositório.
+  Parâmetros confirmados nesta validação (Fase 3, tcc_v2/fase3/): 64 envios simultâneos por
+  gerador (HTTP_ATTACK/NORMAL_MAX_CONCURRENT_SENDS), timeout 2 s fixo, sessão sem HTTPAdapter
+  (pool padrão 10), sem retentativas, RTT medido a partir de time.monotonic() antes do get,
+  requisições expiradas contadas como erro e fora do rtt_log.
+
+§160: correções da Etapa C viram código definitivo + footprint 512 MiB + validação (item 6)
+  - config.py: FOOTPRINT_MEM_MIB de 32 para 512 (reserva típica de contêiner). ΔC não muda
+    (o footprint se cancela na razão); o assistente configurar_simulador.py já lê o default
+    de config, então segue 512.
+  - auditoria/audit_core.py: removida a dependência de config.COST_PER_INSTANCE_PER_HOUR
+    (não existe mais desde a Fase 1); CUSTO_H fixado em 0,02 (custo fictício legado) para
+    manter a coluna custo_total do _perrun.
+  - deteccao_pos_lb_extract.py e calibracao_z_entropia.py: passam a aplicar
+    relogio.corrigir_relogio() (antes liam o timestamp bruto). Calibração (Tab. 5.2) agora
+    sai com o tempo corrigido.
+  - Novos scripts: tcc_v2/build_sintese.py (tab_sintese com detecção/RTT recalculados sobre
+    perrun_v2 corrigido, mantendo instâncias/ΔC/ΔX do formato de referência),
+    tcc_v2/build_figura_e.py (Fig. 6.3 fig_e_deteccao, a partir de perrun_v2),
+    tcc_v2/build_validacao.py (tab_validacao_poisson.tex e tab_little.tex, Fase 3).
+  - Pipeline canônico re-executado com o tempo corrigido; saídas (auditoria/_perrun.csv,
+    tcc_v2/perrun_v2.csv, tcc_v2/fase1/*.tex, tcc_v2/figuras/*, paineis de caso) atualizadas.
+    Conferido que batem com tcc_v2/fase2 e tcc_v2/fase3 (Etapas C e Fase 3).
+  - LICENSE (MIT, 2026, Gabriel Kenji A. Mizuno) e README atualizado (ordem do pipeline,
+    nota sobre time.time()/relogio.py/time.monotonic(), footprint 512, CC BY 4.0 nos dados,
+    título da monografia na citação).
+  Sem commit.

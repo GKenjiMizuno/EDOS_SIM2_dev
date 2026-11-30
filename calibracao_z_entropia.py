@@ -34,6 +34,7 @@ from multiprocessing import Pool
 
 import numpy as np
 import pandas as pd
+import relogio
 
 OUT = "experiment_results/deteccao_pos_lb/resultados"
 POS_T0 = np.arange(20, 141, 10)
@@ -48,10 +49,8 @@ from EntCusumZV3 import (bordas_log_baseline, divergencia_js, entropia_shannon a
 
 def processa(args):
     run_id, path = args
-    r = pd.read_csv(path).sort_values("timestamp")
-    tt = (r.timestamp - r.timestamp.min()).values
-    lac = np.diff(tt, prepend=tt[0])
-    tt = tt - np.cumsum(np.where(lac > 2, lac, 0))
+    r = relogio.corrigir_relogio(pd.read_csv(path))   # tempo corrigido (envio, saltos > 0,2 s)
+    tt = r.t.values
     v = r.rtt.values
     b = v[tt < 20]
     if len(b) < 10:

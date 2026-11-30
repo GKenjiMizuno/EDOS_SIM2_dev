@@ -28,6 +28,7 @@ from multiprocessing import Pool
 import numpy as np
 import pandas as pd
 from scipy import stats
+import relogio
 
 import config
 
@@ -41,8 +42,8 @@ MIN_SAMPLES = 10
 # ---------------------------------------------------------------------------
 def detector_janelas(rtt_path, window_seconds=20, overlap_percent=50):
     df = pd.read_csv(rtt_path)
-    df = df.sort_values("timestamp").reset_index(drop=True)
-    df["tempo_rel"] = df["timestamp"] - df["timestamp"].min()
+    df = relogio.corrigir_relogio(df).reset_index(drop=True)   # tempo corrigido (envio, saltos > 0,2 s)
+    df["tempo_rel"] = df["t"]
     vals = df["rtt"].values
     tempo = df["tempo_rel"].values
     stride = window_seconds * (1 - overlap_percent / 100)

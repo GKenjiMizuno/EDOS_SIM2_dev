@@ -28,7 +28,7 @@ RAZAO = mep.RAZAO                               # 1.8
 ETA = 3.0                                       # faixa infra μ+3σ (plot_fusao_edison_stats.py:44)
 MAXINST = config.MAX_INSTANCES                  # 4
 TICK = config.MONITOR_INTERVAL_SECONDS          # 5
-CUSTO_H = config.COST_PER_INSTANCE_PER_HOUR     # 0.02
+CUSTO_H = 1.0                                   # custo_total em INSTÂNCIAS-HORA (unidade física); o orientador rejeitou o valor fictício 0,02
 
 RPS_ATK = [160, 240, 320]
 RPS_BASE = [120, 160, 200, 240, 280, 320]
@@ -54,7 +54,9 @@ def ratio(sub_r):
 
 
 def custo(m):
-    """custo fictício total (cost_calculator: Σ nº_inst × 0.02/h × 5s)."""
+    """custo_total em INSTÂNCIAS-HORA (unidade física): Σ nº_inst × (TICK/3600).
+    Com CUSTO_H = 1.0 o valor é o número de instâncias integrado no tempo, em horas.
+    Só razões/variações relativas de custo entram na monografia (ΔC)."""
     return float((m.num_instances * CUSTO_H * (TICK / 3600.0)).sum())
 
 
